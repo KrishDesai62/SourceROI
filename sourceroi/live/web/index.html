@@ -15,6 +15,7 @@
     <nav aria-label="Sections">
       <button data-view="overview" class="nav-btn active">◈ &nbsp; Overview</button>
       <button data-view="experiments" class="nav-btn">◇ &nbsp; Experiments</button>
+      <button data-view="cases" class="nav-btn">Evaluation cases</button>
       <button data-view="history" class="nav-btn">≡ &nbsp; Run history</button>
       <button data-view="setup" class="nav-btn">⚙ &nbsp; Data & setup</button>
     </nav>
@@ -134,6 +135,24 @@
         <div class="panel"><div class="panel-head"><div><h2>Run history</h2><p>Durably stored in your workspace's local SQLite database</p></div></div><div id="history-rows"></div></div>
         <div class="panel"><div class="panel-head"><div><h2>Compare two runs</h2><p>Both runs must use the same benchmark, runner and model</p></div></div>
           <div class="compare-controls"><label>Baseline <select id="compare-before"></select></label><label>After change <select id="compare-after"></select></label><button id="compare-btn" class="outline">Compare ↗</button></div><div id="comparison" class="empty">Select two completed runs to see changed documents, newly failed tasks, and performance differences.</div>
+        </div>
+      </section>
+      <section id="cases" class="view hidden">
+        <div class="heading"><h1>Document evaluation cases</h1><p>Draft development questions from the registered workspace documents.</p></div>
+        <div class="panel">
+          <form id="case-generate">
+            <label>Use case <input id="case-focus" maxlength="500"></label>
+            <label>Case budget <input id="case-budget" type="number" min="1" max="100" value="20" required></label>
+            <label><input id="case-advanced" type="checkbox"> Multi-passage and numeric questions</label>
+            <button type="submit">Generate drafts</button>
+          </form>
+          <form id="case-load">
+            <label>Revision <input id="case-revision" pattern="[a-f0-9]{64}" size="45" required></label>
+            <button type="submit">Load revision</button>
+            <button id="case-export" type="button" disabled>Export approved JSONL</button>
+          </form>
+          <p id="case-status" role="status"></p>
+          <div id="case-list"></div>
         </div>
       </section>
       <section id="setup" class="view hidden">

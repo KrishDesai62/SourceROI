@@ -25,6 +25,28 @@ function renderProject(){let p=state.project;if(!p)return;
 function renderCallEstimate(){if(!state.project)return;let mode=document.querySelector('input[name="mode"]:checked')?.value||'baseline';let tasks=Math.min(Number($('task-limit').value)||0,state.project.task_count);let docs=Array.from(document.querySelectorAll('.document-check:checked')).length;let variants=mode==='ablation'?1+state.project.sources.length:(mode==='document_ablation'?1+docs:1);$('call-estimate').textContent=`Planned model calls: ${tasks*variants}. Check your project.json call limit before starting.`;document.querySelectorAll('.source-check').forEach(x=>x.disabled=mode!=='baseline');$('document-choice').classList.toggle('hidden',mode!=='document_ablation');}
 function mini(label,value,note=''){return `<div><span>${escape(label)}</span><strong>${escape(value)}</strong>${note?`<small>${escape(note)}</small>`:''}</div>`;}
 function renderRun(run){state.selected=run.id;let r=run.report;if(!r){$('run-output').innerHTML=`<div class="empty">${escape(run.status)}: ${escape(run.error||'Run is in progress.')}</div>`;return;}
+  if(r.kind==='local_system_diagnostic'){
+    $('tasks-panel').classList.add('hidden');
+    const protocol = r.protocol, native = r.native_audit;
+    const output = $('run-output');
+    const heading = document.createElement('h3');
+    heading.textContent = protocol.system_type + ' local diagnostic';
+    const status = document.createElement('p');
+    status.textContent = `${native.confirmed_server_completions} real generations · ${native.complete_total_tokens} tokens · ${protocol.reviewed ? 'Reviewer-approved development tasks' : 'Development drafts pending review'}`;
+    const details = document.createElement('pre');
+    details.textContent = JSON.stringify(r, null, 2);
+    const download = document.createElement('a');
+    download.textContent = 'Download report';
+    download.download = `sourceroi-${run.id}.json`;
+    download.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(details.textContent);
+    output.replaceChildren(heading, status, download, details);
+    return;
+  }
+  if(r.kind==='paired_model_evaluation_plan'||r.kind==='paired_model_evaluation'){
+    $('tasks-panel').classList.add('hidden');
+    $('run-output').innerHTML=`<h3>Paired model evaluation</h3><p>${escape(r.model.name)} · revision ${escape(r.model.revision)} · ${escape(r.model.adapter)}</p><p>${r.fixture_only?'Offline fixture results':'Prepared evaluation plan'} · real inference disabled · release not authorized</p><p>Actual answer quality, semantic support and model-token savings: UNKNOWN.</p><pre>${escape(JSON.stringify(r,null,2))}</pre>`;
+    return;
+  }
   if(r.kind==='knowledge_decision'){renderDecision(r);$('run-output').textContent='Knowledge decision loaded in Knowledge Change Review above.';$('tasks-panel').classList.add('hidden');return;}
   if(r.kind==='reliability_study'){renderReliability(run);return;}
   if(r.kind==='knowledge_release'){renderKnowledge(run);return;}
@@ -52,7 +74,7 @@ $('decision-run').addEventListener('click',async()=>{try{
   renderDecision(r);state.runs=await api('runs');renderHistory();
 }catch(e){$('decision-status').textContent='Comparison failed: '+e.message;error(e.message);}finally{$('decision-run').disabled=false;}});
 async function selectRun(id){try{let run=await api('runs/'+encodeURIComponent(id));renderRun(run);}catch(e){error(e.message);}}
-function renderHistory(){let rows=state.runs;$('history-rows').innerHTML=rows.length?rows.map(r=>`<div class="run-item"><div><b>${escape(r.id)}</b> &nbsp; <span class="result-tag ${r.status==='completed'?'pass':'fail'}">${escape(r.status)}</span><small>${escape(r.mode)} · ${escape(new Date(r.created_at).toLocaleString())} ${r.metrics?'· '+percent(r.metrics.accuracy)+' accuracy':''}</small></div><button class="outline" data-run="${escape(r.id)}">View run</button></div>`).join(''):'<div class="empty">No evaluations recorded yet.</div>';
+function renderHistory(){let rows=state.runs;$('history-rows').innerHTML=rows.length?rows.map(r=>`<div class="run-item"><div><b>${escape(r.id)}</b> &nbsp; <span class="result-tag ${r.status==='completed'?'pass':'fail'}">${escape(r.status)}</span><small>${escape(r.mode)} · ${escape(new Date(r.created_at).toLocaleString())} ${typeof r.metrics?.accuracy==='number'?'· '+percent(r.metrics.accuracy)+' accuracy':''}</small></div><button class="outline" data-run="${escape(r.id)}">View run</button></div>`).join(''):'<div class="empty">No evaluations recorded yet.</div>';
   let complete=rows.filter(r=>r.status==='completed' && ['baseline','ablation','document_ablation'].includes(r.mode));let options=complete.map(r=>`<option value="${escape(r.id)}">${escape(r.id)} · ${percent(r.metrics?.accuracy)}</option>`).join('');$('compare-before').innerHTML=options;$('compare-after').innerHTML=options;if(complete.length>=2){$('compare-before').value=complete[1].id;$('compare-after').value=complete[0].id;}
   document.querySelectorAll('[data-run]').forEach(b=>b.addEventListener('click',async()=>{await selectRun(b.dataset.run);switchView('experiments');}));}
 async function start(){try{clearError();let mode=document.querySelector('input[name="mode"]:checked').value;let exclude=Array.from(document.querySelectorAll('.source-check:checked')).map(x=>x.value);let confirmed=$('confirm').checked;if(!confirmed){error('Check the model-charge acknowledgement before starting.');return;}
@@ -186,3 +208,100 @@ $('semantic-submit').addEventListener('click',async()=>{try{
  const assessment=await api('jobs/'+encodeURIComponent(semanticPacket.job)+'/assessment');
  $('semantic-status').textContent='Judgment '+record.id+' recorded by authenticated '+record.reviewer.name+'. Release assessment: '+assessment.verdict+'. External independence: '+String(record.independence_verified_externally)+'.';
 }catch(e){error(e.message);}});
+
+let caseRevision = null;
+
+function displayCaseRevision(revision) {
+  caseRevision = revision.id;
+  $('case-revision').value = revision.id;
+  $('case-status').textContent =
+    `${revision.cases.length} development cases · ${revision.issues.length} ingestion or authoring issues`;
+  $('case-export').disabled = !revision.cases.some(item => item.status === 'approved');
+  $('case-list').replaceChildren();
+  const issues = document.createElement('ul');
+  for (const issue of revision.issues) {
+    const item = document.createElement('li');
+    item.textContent = `${issue.path || issue.document_id}: ${issue.issue}`;
+    issues.append(item);
+  }
+  $('case-list').append(issues);
+  for (const item of revision.cases) {
+    const details = document.createElement('details');
+    const title = document.createElement('summary');
+    title.textContent = `${item.status} · ${item.question}`;
+    const evidence = document.createElement('pre');
+    evidence.textContent = item.evidence.map(anchor =>
+      `${anchor.document_id} [${anchor.start}–${anchor.end}]\n${anchor.quote}`).join('\n\n');
+    const status = document.createElement('p');
+    status.textContent = `${item.verification} · ${item.evidence_sufficiency}`;
+    const form = document.createElement('form');
+    const field = (label, value, maxLength) => {
+      const wrapper = document.createElement('label');
+      const control = document.createElement('textarea');
+      wrapper.textContent = label;
+      control.value = value;
+      control.maxLength = maxLength;
+      wrapper.append(control);
+      form.append(wrapper);
+      return control;
+    };
+    const question = field('Question', item.question, 6000);
+    const expected = field('Expected answer', item.expected, 3000);
+    const reviewer = field('Reviewer name for an unauthenticated workspace', '', 200);
+    const rationale = field('Rationale', '', 2000);
+    for (const decision of ['edit', 'approve', 'reject']) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = {edit: 'Save edit', approve: 'Approve', reject: 'Reject'}[decision];
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          if (decision === 'approve' && (question.value !== item.question || expected.value !== item.expected)) {
+            throw Error('Save edits before approving the revised question.');
+          }
+          const payload = {case_id: item.id, decision, rationale: rationale.value};
+          if (reviewer.value.trim()) payload.reviewer = reviewer.value.trim();
+          if (decision === 'edit') Object.assign(payload, {question: question.value, expected: expected.value});
+          displayCaseRevision(await api(`document-cases/${revision.id}/review`, payload));
+        } catch (e) {
+          $('case-status').textContent = e.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+      form.append(button);
+    }
+    details.append(title, status, evidence, form);
+    $('case-list').append(details);
+  }
+}
+
+$('case-generate').addEventListener('submit', async event => {
+  event.preventDefault();
+  $('case-status').textContent = 'Reading registered documents…';
+  try {
+    displayCaseRevision(await api('document-cases', {
+      budget: Number($('case-budget').value), use_case: $('case-focus').value, advanced: $('case-advanced').checked
+    }));
+  } catch (e) { $('case-status').textContent = e.message; }
+});
+
+$('case-load').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    displayCaseRevision(await api('document-cases/' + encodeURIComponent($('case-revision').value)));
+  } catch (e) { $('case-status').textContent = e.message; }
+});
+
+$('case-export').addEventListener('click', async () => {
+  try {
+    const result = await api(`document-cases/${caseRevision}/export`);
+    const content = result.cases.map(item => JSON.stringify(item)).join('\n') + '\n';
+    const url = URL.createObjectURL(new Blob([content], {type: 'application/x-ndjson'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `sourceROI-cases-${caseRevision}.jsonl`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  } catch (e) { $('case-status').textContent = e.message; }
+});

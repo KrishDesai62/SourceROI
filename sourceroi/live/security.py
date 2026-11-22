@@ -235,7 +235,8 @@ class IdentityBoundary:
         if method not in ('GET','HEAD','OPTIONS') and cookie:
             csrf=request.headers.get('x-csrf-token','')
             if not request.headers.get('origin') or not hmac.compare_digest(hashed(csrf),actor['csrf']):return await refuse(403,'Same-origin CSRF token required','csrf_denied')
-        review=(path=='/api/v2/knowledge/review' or path.endswith('/semantic-reviews')) and method=='POST'
+        review=(path=='/api/v2/knowledge/review' or path.endswith('/semantic-reviews') or
+                path.startswith('/api/v2/document-cases/') and path.endswith('/review')) and method=='POST'
         mutation=method not in ('GET','HEAD','OPTIONS') and path!='/api/v2/auth/logout'
         allowed=('reviewer','admin') if review else ('operator','admin') if mutation else tuple(ROLES)
         if actor['role'] not in allowed:return await refuse(403,'Role does not permit this operation','role_denied')

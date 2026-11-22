@@ -45,8 +45,12 @@ def retained_bytes(path):
     for p in path.glob('op-*'):
         if p.is_symlink():raise ValueError('Unsafe runtime evidence directory')
         for child in p.rglob('*'):
-            if child.is_symlink():total+=child.lstat().st_size
-            elif child.is_file():total+=child.stat().st_size
+            try:info=child.lstat()
+            except FileNotFoundError:
+                # Another admitted operation may finish and remove its scratch
+                # tree during this inventory. Other filesystem errors propagate.
+                continue
+            if stat.S_ISLNK(info.st_mode) or stat.S_ISREG(info.st_mode):total+=info.st_size
     return total
 
 

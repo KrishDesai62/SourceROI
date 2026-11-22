@@ -201,6 +201,24 @@ def _main(argv=None):
     release.add_argument('--semantic-reviews',type=Path)
     release.add_argument('--reviewers',type=Path)
     sub.add_parser('knowledge-timeline',help='Exact-version release history')
+    cases = sub.add_parser('document-cases', help='Generate, inspect, review and export evidence-bound development cases')
+    case_commands = cases.add_subparsers(dest='case_command', required=True)
+    generate_cases = case_commands.add_parser('generate')
+    generate_cases.add_argument('--budget', type=int, default=20)
+    generate_cases.add_argument('--use-case', default='')
+    generate_cases.add_argument('--advanced', action='store_true')
+    generate_cases.add_argument('--priority-source', action='append', default=[])
+    for operation in ('show', 'review', 'export'):
+        case_parser = case_commands.add_parser(operation)
+        case_parser.add_argument('revision')
+        if operation == 'review':
+            case_parser.add_argument('case_id')
+            case_parser.add_argument('decision', choices=('approve', 'reject', 'edit'))
+            case_parser.add_argument('--reviewer', required=True)
+            case_parser.add_argument('--question')
+            case_parser.add_argument('--expected')
+            case_parser.add_argument('--rationale', default='')
+            case_parser.add_argument('--critical', action=argparse.BooleanOptionalAction, default=None)
     args=parser.parse_args(argv)
     try:
         if args.command=='init':
@@ -227,6 +245,24 @@ def _main(argv=None):
             from .runtime_resources import inspect_cleanup
             print(json.dumps(inspect_cleanup(delete=args.confirmed,ids=args.operation,archive_directory=args.archive_directory),indent=2));return 0
         cfg=read_config(args.project)
+        if args.command == 'document-cases':
+            from . import document_cases
+            if args.case_command == 'generate':
+                batch = document_cases.save(cfg, document_cases.generate(
+                    cfg, budget=args.budget, use_case=args.use_case, priority_sources=args.priority_source, advanced=args.advanced))
+            else:
+                batch = document_cases.get(cfg, args.revision)
+            if args.case_command == 'review':
+                batch = document_cases.save(cfg, document_cases.review(
+                    cfg, batch, args.case_id, decision=args.decision, reviewer=args.reviewer,
+                    question=args.question, expected=args.expected, rationale=args.rationale,
+                    critical=args.critical))
+            if args.case_command == 'export':
+                for case in document_cases.export(cfg, batch):
+                    print(json.dumps(case, ensure_ascii=False))
+            else:
+                print(json.dumps(batch, indent=2, ensure_ascii=False))
+            return 0
         if args.command=='knowledge-decide':
             from .knowledge_decision import DecisionRequest,run as decide
             from .config import secure_path

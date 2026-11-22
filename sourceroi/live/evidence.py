@@ -126,23 +126,28 @@ def select_passages(question, ranked, k):
         if key in seen: removed.append(c['id'])
         else: seen.add(key); unique.append(c)
     selected, covered = [], set()
+    # Cache passage signatures once; the old implementation retokenized every
+    # candidate for every candidate/term at each greedy step. Same utility/ties.
+    word_lists={c['id']:tokens(c['text']) for c in unique}
+    word_sets={cid:set(words) for cid,words in word_lists.items()}
+    missing_counts={w:sum(w not in word_sets[x['id']] for x in unique) for w in query}
     def utility(c, need):
-        words = set(tokens(c['text']))
+        words = word_sets[c['id']]
         # Rare query terms distinguish predicates; title repetition is excluded.
-        weights = {w:1+sum(w not in set(tokens(x['text'])) for x in unique)/max(1,len(unique)) for w in need}
+        weights = {w:1+(missing_counts[w] if w in missing_counts else sum(w not in word_sets[x['id']] for x in unique))/max(1,len(unique)) for w in need}
         gain = sum(weights[w] for w in words & need)
-        return gain/max(1,len(tokens(c['text'])))**.35
+        return gain/max(1,len(word_lists[c['id']]))**.35
     for need in parts:
-        pool = [c for c in unique if c not in selected and set(tokens(c['text'])) & need]
+        pool = [c for c in unique if c not in selected and word_sets[c['id']] & need]
         if pool and len(selected) < k:
             best = max(pool, key=lambda c:(utility(c,need), c.get('score',0), c['id']))
-            selected.append(best); covered |= set(tokens(best['text'])) & query
+            selected.append(best); covered |= word_sets[best['id']] & query
     while len(selected) < k:
         need = query-covered if selected else query
-        pool = [c for c in unique if c not in selected and set(tokens(c['text'])) & need]
+        pool = [c for c in unique if c not in selected and word_sets[c['id']] & need]
         if not pool: break
         best = max(pool, key=lambda c:(utility(c,need), c.get('score',0), c['id']))
-        selected.append(best); covered |= set(tokens(best['text'])) & query
+        selected.append(best); covered |= word_sets[best['id']] & query
     # Do not gain apparent efficiency by discarding another value of a selected
     # predicate. This narrow signal preserves evidence; it does not resolve it.
     shape = lambda c: re.sub(r'\d+(?:[.,]\d+)*', '<value>', ' '.join(c['text'].lower().split()))
@@ -219,3 +224,53 @@ def numeric_proposal(context, specification, cfg, scope=None):
     value=values[0] if operation=='lookup' else values[0]-values[1] if operation=='subtract' else values[0]+values[1]
     result['candidate_value']=format(value,'f');result['reasons'].append('literal_calculation_requires_external_predicate_and_claim_review')
     return result
+
+
+def select_guarded(question, ranked, cfg, policy):
+    """Opt-in question-only tail pruning; unknown complementarity retains top-k.
+
+    Keeps original passage identities/text. A title anchor and complete lexical
+    query coverage are necessary heuristics, never semantic sufficiency proof.
+    No annotations, answer keys, task IDs, or prior reference ablations are used.
+    """
+    k=policy.get('k',int(cfg.get('settings',{}).get('max_chunks',5)))
+    original=ranked[:k];minimum=min(policy.get('min_keep',3),len(original))
+    risks=[]
+    # Relations can require an unmentioned bridge entity; query coverage alone
+    # is insufficient. Unknown anchors retain the full original context.
+    if requirements(question)['multiple_documents'] or re.search(
+            r"\b(father|mother|parent|wife|husband|spouse|son|daughter|director|directed|author|written|whose|that|nationality)\b",question,re.I):
+        risks.append('possible_multi_hop')
+    if re.search(r'\b(?:19|20)\d{2}\b',question) or cfg.get('_task_scope'):
+        risks.append('temporal_or_scoped_question')
+    from .evidence_contract import precheck
+    _,screen=precheck(question,original,cfg,None,cfg.get('_task_scope'))
+    if screen['potential_conflicts'] or screen['unknown_applicability_ids'] or screen['abstain']:
+        risks.append('evidence_screen_uncertain')
+    query=set(tokens(question));prefix=original[:minimum]
+    covered=set().union(*(set(tokens(c['text']+' '+c['title'])) for c in prefix)) if prefix else set()
+    if not query or not query<=covered:risks.append('query_not_fully_covered')
+    normalized=' '.join(re.findall(r'\w+',question.lower()))
+    first_title=' '.join(re.findall(r'\w+',original[0]['title'].lower())) if original else ''
+    if not first_title or len(first_title)<4 or not re.search(r'(?<!\w)'+re.escape(first_title)+r'(?!\w)',normalized):
+        risks.append('no_direct_top_title_anchor')
+    selected=original if risks else prefix
+    # Only exact same-document containment can be removed without losing any
+    # literal quote available in the selected context. Cross-document copies
+    # retain their distinct citation/version/authority identities.
+    removed=[];kept=[]
+    for chunk in selected:
+        if screen['potential_conflicts'] or screen['unknown_applicability_ids'] or screen['abstain']:
+            kept.append(chunk);continue
+        replacement=next((other for other in selected if other['id']!=chunk['id']
+            and other['document_id']==chunk['document_id']
+            and {k:v for k,v in other.items() if k not in ('id','text','score','start','end')}=={k:v for k,v in chunk.items() if k not in ('id','text','score','start','end')}
+            and chunk['text'] in other['text']
+            and (len(chunk['text'])<len(other['text']) or other['id']<chunk['id'])),None)
+        if replacement is None:kept.append(chunk)
+        else:removed.append({'id':chunk['id'],'covered_by':replacement['id']})
+    return kept,{'uncertainty_signals':risks,'fallback_to_original':bool(risks),
+        'protected_prefix_ids':[c['id'] for c in prefix],'removed_same_document_containment':removed,
+        'original_ids':[c['id'] for c in original],'query_terms':sorted(query),
+        'quality':'Lexical guards only; no semantic or generated-answer guarantee',
+        'potential_conflicts_preserved':[],'conflict_guard_retained_original':bool(screen['potential_conflicts'])}

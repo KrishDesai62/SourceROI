@@ -41,6 +41,17 @@ def execute(operation,p):
         return _diagnose_in_process(p['task'],p['row'],p['chunks'],p.get('cfg'),calculation=p.get('calculation'))
     if operation=='plan':
         from .assurance import _propose_in_process
+        if p.get('profile') is True:
+            import cProfile
+            profiler=cProfile.Profile();profiler.enable()
+            result=_propose_in_process(p['baseline'],p['candidate'],history=p['history'],intent=p['intent'])
+            profiler.disable()
+            entries=sorted(profiler.getstats(),key=lambda item:-item.totaltime)[:40]
+            records=[{'function':entry.code.co_name if hasattr(entry.code,'co_name') else str(entry.code),
+                'file':Path(entry.code.co_filename).name if hasattr(entry.code,'co_filename') else 'builtin',
+                'calls':entry.callcount,'recursive_calls':entry.reccallcount,
+                'own_seconds':entry.inlinetime,'total_seconds':entry.totaltime} for entry in entries]
+            return {'specification':result,'profile':records}
         return _propose_in_process(p['baseline'],p['candidate'],history=p['history'],intent=p['intent'])
     raise ValueError('Unsupported analytical operation')
 
@@ -96,7 +107,8 @@ def source(operation,cfg,**payload):
 
 
 @boundary.limited
-def plan(baseline,candidate,history,intent):
+def plan(baseline,candidate,history,intent,*,profile=False):
+    if type(profile) is not bool:raise ValueError("Profile must be a boolean")
     # Independently load control-plane labels in an operation with no source
     # documents. Never rely on a source-analysis worker to grant protected intent.
     from .ingest import load_benchmark
@@ -113,7 +125,12 @@ def plan(baseline,candidate,history,intent):
     if expected&protected:raise ValueError('Conflicting intent declaration')
     if requested and any(not isinstance(requested.get(k),str) or not requested[k].strip() for k in ('declared_by','rationale')):raise ValueError('Intent requires declared_by and rationale')
     files={};old,old_records,old_root=prepare(baseline,'baseline',files);new,new_records,new_root=prepare(candidate,'candidate',files)
-    result=boundary.run({'operation':'analysis','analysis':'plan','payload':{'baseline':old,'candidate':new,'history':history,'intent':intent}},files,protected_root=[baseline['_root'],candidate['_root']])
+    payload={'baseline':old,'candidate':new,'history':history,'intent':intent}
+    if profile:payload['profile']=True
+    result=boundary.run({'operation':'analysis','analysis':'plan','payload':payload},files,protected_root=[baseline['_root'],candidate['_root']])
+    if profile:
+        if not isinstance(result,dict) or set(result)!={'specification','profile'} or not isinstance(result['profile'],list) or len(result['profile'])>40:raise ValueError('Invalid bounded plan profile')
+        profile_records=result['profile'];result=result['specification']
     boundary.verify(old_records,old_root);boundary.verify(new_records,new_root);validate_spec(result)
     if result['test_set_version']!=digest(tasks) or result['baseline_configuration']!=configuration(baseline) or result['candidate_configuration']!=configuration(candidate):raise ValueError('Analytical plan changed control-plane identities')
     normalized={**requested,'status':'declared_requires_review' if requested else 'unknown','expected_tasks':sorted(expected),'protected_tasks':sorted(protected)}
@@ -123,4 +140,4 @@ def plan(baseline,candidate,history,intent):
         if row['task_id'] not in ids or row['old_expected']!=gold[row['task_id']] or row.get('status')!='pending' or row.get('requires_review') is not True:raise ValueError('Analytical proposal cannot grant review authority')
         if row['task_id'] in protected and (row['classification']!='PROTECTED_UNCHANGED' or row['suggested_expected'] is not None):raise ValueError('Analytical worker changed protected behavior')
     if set(result)-{'id','version','kind','evidence_proposals','baseline_sources','candidate_sources','baseline_configuration','candidate_configuration','test_set_version','potential_conflicts','changes','impact','evaluation_proposals','proposal_version','candidate_tests','intent','limitations'}:raise ValueError('Unexpected authority field in analytical plan')
-    return result
+    return {'specification':result,'profile':profile_records} if profile else result

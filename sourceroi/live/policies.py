@@ -19,18 +19,25 @@ def validate_policy(policy):
     if not isinstance(policy, dict):
         raise ValueError('Retrieval policy must be an object')
     name = policy.get('name', 'original')
-    if name not in ('original', 'top_k', 'context_budget', 'threshold', 'cheapest', 'task_aware', 'coverage', 'learned', 'evidence_aware', 'simple_strong', 'passage_coverage', 'predicate'):
+    if name not in ('original', 'top_k', 'context_budget', 'threshold', 'cheapest', 'task_aware', 'coverage', 'learned', 'evidence_aware', 'simple_strong', 'passage_coverage', 'predicate', 'guarded_coverage', 'title_bridge', 'mmr', 'prf_budget', 'ranked_budget'):
         raise ValueError('Unknown retrieval policy')
-    for key in ('k', 'chars', 'max_context_tokens'):
+    for key in ('k', 'chars', 'max_context_tokens','base_k'):
         if key in policy and (type(policy[key]) is not int or policy[key] < 1):
             raise ValueError(f'Policy {key} must be a positive integer')
-    for key in ('ratio', 'cost_weight', 'coverage_floor'):
+    for key in ('ratio', 'cost_weight', 'coverage_floor','growth','relevance_weight'):
         if key in policy and (type(policy[key]) not in (int, float) or not math.isfinite(policy[key]) or not 0 <= policy[key] <= 1):
             raise ValueError(f'Policy {key} must be finite in [0,1]')
     if 'excluded_sources' in policy and (not isinstance(policy['excluded_sources'], list) or not all(isinstance(s, str) for s in policy['excluded_sources'])):
         raise ValueError('Policy excluded_sources must be a list of source IDs')
     if 'fallback' in policy and type(policy['fallback']) is not bool:
         raise ValueError('fallback must be boolean')
+    if name in ('title_bridge','mmr','prf_budget','ranked_budget'):
+        if policy.get('mode','append') not in ('append','replace','anchor','protected'):raise ValueError('Unknown title expansion mode')
+        if policy.get('base_k',1)>policy.get('k',100):raise ValueError('Base context exceeds passage limit')
+    if name == 'guarded_coverage':
+        minimum=policy.get('min_keep',3)
+        if type(minimum) is not int or not 1<=minimum<=100 or minimum>policy.get('k',100):
+            raise ValueError('guarded_coverage min_keep must be an integer in 1..k (maximum 100)')
     if name == 'learned':
         if not isinstance(policy.get('by_kind', {}), dict):
             raise ValueError('Learned policy requires a mapping')
@@ -61,10 +68,17 @@ def _select_context_in_process(question: str, chunks: list[dict], cfg: dict) -> 
     k = policy.get('k', limit)
     char_budget = policy.get('chars', settings.get('max_context_chars'))
     evidence_trace = {}
-    if name == 'predicate':
+    if name in ('title_bridge','mmr','prf_budget','ranked_budget'):
+        from . import linked_retrieval
+        function={'title_bridge':linked_retrieval.title_bridge,'mmr':linked_retrieval.mmr,'prf_budget':linked_retrieval.prf_budget,'ranked_budget':linked_retrieval.ranked_budget}[name]
+        selected,evidence_trace=function(question,ranked,pool,cfg,policy)
+    elif name == 'predicate':
         from .facts import select
         selected, evidence_trace = select(pool,cfg.get('_calculation_contract'),cfg,cfg.get('_task_scope'))
         evidence_trace['target_k_exceeded_for_required_facts']=len(selected)>k
+    elif name == 'guarded_coverage':
+        from .evidence import select_guarded
+        selected,evidence_trace=select_guarded(question,ranked,cfg,policy)
     elif name == 'passage_coverage':
         from .evidence import select_passages
         selected, evidence_trace = select_passages(question, ranked, k)
@@ -127,7 +141,7 @@ def _select_context_in_process(question: str, chunks: list[dict], cfg: dict) -> 
                 kept.append(c)
                 char_budget -= len(c['text'])
         selected = kept
-        if name=='predicate' and {c['id'] for c in kept}!=required_ids:
+        if name in ('predicate','guarded_coverage') and {c['id'] for c in kept}!=required_ids:
             selected=[]
             evidence_trace['budget_fact_abstention']=True
         # A tight context budget must not hide a retained numerical disagreement.

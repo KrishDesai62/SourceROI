@@ -18,6 +18,7 @@ def evidence_proposals(baseline,candidate,tasks):
     before_docs,_=scan_sources(baseline);after_docs,_=scan_sources(candidate)
     before={d['id']:d for d in before_docs};after={d['id']:d for d in after_docs}
     sources={s['id']:s for s in candidate['sources']};result=[]
+    old_texts={};new_texts={}
     for task in tasks:
         refs=task.get('evidence',[])
         if not refs:continue
@@ -25,8 +26,9 @@ def evidence_proposals(baseline,candidate,tasks):
         for ref in refs:
             did=ref['document_id']
             if did not in before or did not in after:valid=False;break
-            oldtext=extract_document(secure_path(Path(baseline['_root']),before[did]['path']),baseline)
-            newtext=extract_document(secure_path(Path(candidate['_root']),after[did]['path']),candidate)
+            if did not in old_texts:old_texts[did]=extract_document(secure_path(Path(baseline['_root']),before[did]['path']),baseline)
+            if did not in new_texts:new_texts[did]=extract_document(secure_path(Path(candidate['_root']),after[did]['path']),candidate)
+            oldtext=old_texts[did];newtext=new_texts[did]
             if not ref['quote'] or ref['quote'] not in oldtext:valid=False;break
             if ref['quote'] in newtext:
                 quote=ref['quote'];start=newtext.index(quote)

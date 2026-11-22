@@ -92,7 +92,9 @@ def measure_worker(p):
         for task in p['tasks']:
             candidates,routing=restrict(task['question'],pool,cfg)
             candidates,_=precheck(task['question'],candidates,cfg,None,task.get('scope'))
+            select_wall=time.perf_counter();select_cpu=time.process_time()
             selected,selection=select_context(task['question'],candidates,{**cfg,'_calculation_contract':task.get('calculation_contract'),'_task_scope':task.get('scope')})
+            select_wall_ms=1000*(time.perf_counter()-select_wall);select_cpu_ms=1000*(time.process_time()-select_cpu)
             _,screen=precheck(task['question'],selected,cfg,task.get('evidence_contract'),task.get('scope'))
             ids=[c['id'] for c in selected]
             coverage=evidence_coverage(task,{'retrieved_chunk_ids':ids},selected)
@@ -106,6 +108,8 @@ def measure_worker(p):
                 'potential_conflicts':screen['potential_conflicts'],'unknown_applicability_ids':screen['unknown_applicability_ids'],
                 'reference_version_mismatches':sorted(set(version_mismatches)),
                 'evidence_screen_abstain':screen['abstain'],'selection':selection,'routing':routing})
+            if p.get('measure_timings') is True:
+                rows[-1].update(selection_wall_ms=select_wall_ms,selection_cpu_ms=select_cpu_ms,selected_passages=len(selected))
         results.append({'name':alternative['name'],'corpus':alternative['corpus'],'tasks':rows})
     return results
 

@@ -16,6 +16,12 @@ from .knowledge_decision import DecisionRequest
 WEB = Path(__file__).parent / 'web'
 
 
+class ModelEvaluationPlanRequest(BaseModel):
+    model_config = {'extra':'forbid'}
+    model: dict
+    task_limit: int = Field(default=8,ge=1,le=32)
+
+
 class SemanticReviewRequest(BaseModel):
     task_id: str
     binding: str
@@ -173,6 +179,9 @@ def create_app(workspace: str | Path | None = None, *, authenticated: bool | Non
         except (ValueError, FileNotFoundError, KeyError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    from .document_case_api import register as register_document_cases
+    register_document_cases(app, cfg, bool(store))
+
     @app.exception_handler(ValueError)
     async def value_error_handler(_request: Request, exc: ValueError):
         return JSONResponse({'detail': str(exc)}, status_code=400)
@@ -198,6 +207,12 @@ def create_app(workspace: str | Path | None = None, *, authenticated: bool | Non
 
     @app.get('/api/v2/auth/mode')
     def auth_mode():return {'authenticated':bool(store),'execution_enabled':not bool(store)}
+
+    @app.post('/api/v2/model-evaluations/prepare')
+    def prepare_model_evaluation(params: ModelEvaluationPlanRequest):
+        from .model_evaluation import prepare
+        # Offline only. IdentityBoundary retains operator/admin, CSRF and auth.
+        return prepare(cfg(),params.model,task_limit=params.task_limit)
 
     @app.post('/api/v2/auth/login')
     def login(params: LoginRequest, request: Request):

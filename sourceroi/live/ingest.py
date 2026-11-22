@@ -298,6 +298,13 @@ def _checked_task(item: dict, line: int) -> dict:
             'expected': str(item['expected']), 'scoring': method,
             'tolerance': float(item.get('tolerance', 0)), 'category': str(item.get('category', 'General'))}
 
+    if 'components' in item:
+        components = item['components']
+        if (not isinstance(components, dict) or not 1 <= len(components) <= 20
+                or any(not isinstance(k, str) or not k or len(k) > 80 or not isinstance(v, str)
+                       or not v.strip() or len(v) > 3000 for k, v in components.items())):
+            raise ValueError('Invalid expected answer components')
+        result['components'] = components
     for key in ('scope','requires_grounding','behavior_constraint','answer_contract','evidence_contract','calculation_contract','calculation_authorization'):
         if key in item:result[key]=item[key]
     if 'requires_grounding' in result and type(result['requires_grounding']) is not bool:raise ValueError('requires_grounding must be boolean')

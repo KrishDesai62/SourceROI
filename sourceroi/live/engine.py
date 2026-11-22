@@ -122,7 +122,7 @@ def evaluate_variant(cfg: dict, tasks: list[dict], chunks: list[dict], excluded:
             from .routing import restrict
             pool, routing_trace = restrict(task['question'],filtered,cfg)
             scope_trace = None
-            if (cfg.get('settings', {}).get('retrieval_policy') or {}).get('name') in ('passage_coverage','predicate'):
+            if (cfg.get('settings', {}).get('retrieval_policy') or {}).get('name') in ('passage_coverage','predicate','guarded_coverage','title_bridge','mmr','prf_budget','ranked_budget'):
                 from .evidence_contract import precheck
                 pool, scope_trace = precheck(task['question'], pool, cfg, None, task.get('scope'))
             retrieved, selection = select_context(task['question'], pool, {**cfg,'_calculation_contract':task.get('calculation_contract'),'_task_scope':task.get('scope')})
@@ -208,6 +208,8 @@ def evaluate_variant(cfg: dict, tasks: list[dict], chunks: list[dict], excluded:
                      'retrieval_latency_ms':retrieval_ms, 'model_latency_ms':result['model_latency_ms'],
                      'end_to_end_latency_ms':elapsed, 'prompt_tokens':result['input_tokens'],
                      'completion_tokens':result['output_tokens'], 'context_tokens':result.get('context_tokens'),
+                     'reported_total_tokens':result.get('total_tokens'),
+                     'configured_model_revision':cfg.get('model',{}).get('revision'),
                      'context_tokenizer_latency_ms':result.get('context_tokenizer_latency_ms'), 'model_cost_usd':result['model_cost_usd'],
                      'data_cost_usd': data_cost, 'cost_type':result['cost_type'],
                      'usage_source':result['usage_source'], 'json_format_valid':result['json_format_valid'],

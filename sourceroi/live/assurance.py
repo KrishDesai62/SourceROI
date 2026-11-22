@@ -23,10 +23,13 @@ EXIT_CODES = {'ACCEPT': 0, 'BLOCK': 3, 'REVIEW': 4, 'INCONCLUSIVE': 5}
 
 
 def _inventory_in_process(cfg):
-    docs, chunks = scan_sources(cfg)
+    # Operation-local extraction cache. The worker's immutable source snapshot
+    # is still verified by the parent before and after analysis.
+    local_cfg={**cfg,'_parser_texts':{}}
+    docs, chunks = scan_sources(local_cfg)
     sources = {s['id']: s for s in cfg['sources']}
     return {d['id']: {'id': d['id'], 'hash': d['fingerprint'], 'source_id': d['source_id'],
-        'passages': [p.strip() for p in re.split(r'(?<=[.!?])\s+|\n+', extract_document(secure_path(Path(cfg['_root']),d['path']),cfg)[:MAX_EXTRACTED_CHARS]) if p.strip() and terms(p)],
+        'passages': [p.strip() for p in re.split(r'(?<=[.!?])\s+|\n+', local_cfg['_parser_texts'][d['id']][:MAX_EXTRACTED_CHARS]) if p.strip() and terms(p)],
         'metadata': {k: sources[d['source_id']].get(k) for k in ('authority', 'effective_date', 'scope')},
         'source_metadata_hash':digest({k:v for k,v in sources[d['source_id']].items() if k!='path'})} for d in docs}, chunks
 
@@ -82,6 +85,14 @@ def _propose_in_process(baseline, candidate, *, history=None, intent=None):
             'facts': [{'id': digest([ident, p]), 'text': p, 'version': side} for side, ps in [('before',removed),('after',added)] for p in ps]})
     touched = {c['document_id'] for c in changes}
     impact = []; proposals = []
+    candidate_paths=None;candidate_texts={}
+    def candidate_text(document_id):
+        nonlocal candidate_paths
+        if document_id not in candidate_texts:
+            if candidate_paths is None:
+                candidate_paths={d['id']:d['path'] for d in scan_sources(candidate,include_text=False)[0]}
+            candidate_texts[document_id]=extract_document(secure_path(Path(candidate['_root']),candidate_paths[document_id]),candidate)
+        return candidate_texts[document_id]
     for task in tasks:
         reasons = []
         refs = {e['document_id'] for e in task.get('evidence', [])}
@@ -99,7 +110,7 @@ def _propose_in_process(baseline, candidate, *, history=None, intent=None):
                 related.append(c['document_id'])
                 if len(overlap)>=2 and 'topic_overlap' not in reasons: reasons.append('topic_overlap')
         # Classification adds explanation only; unknown tasks are never dropped.
-        independent=bool(refs) and not refs&touched and not retrieved and not reasons and all(e['document_id'] in old and e['document_id'] in new and old[e['document_id']]==new[e['document_id']] and e['quote'] in extract_document(secure_path(Path(candidate['_root']),next(d['path'] for d in scan_sources(candidate)[0] if d['id']==e['document_id'])),candidate) for e in task.get('evidence',[]))
+        independent=bool(refs) and not refs&touched and not retrieved and not reasons and all(e['document_id'] in old and e['document_id'] in new and old[e['document_id']]==new[e['document_id']] and e['quote'] in candidate_text(e['document_id']) for e in task.get('evidence',[]))
         dependency='confirmed_direct' if refs&touched or 'historical_retrieval' in reasons else 'potential' if reasons else 'unrelated_registered_evidence' if independent else 'unknown'
         impact.append({'dependency_class':dependency,'dependency_granularity':'document_or_lexical; not semantic fact causality','selection_status':'retain_for_full_release','task_id': task['id'], 'potentially_affected': bool(reasons) or dependency=='unknown', 'reasons': reasons,
                        'documents': sorted(set(related) | (refs&touched)), 'fact_ids':[f['id'] for c in changes if c['document_id'] in related for f in c['facts']], 'confidence':'heuristic', 'exhaustive':False})

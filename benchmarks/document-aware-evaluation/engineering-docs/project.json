@@ -1,0 +1,8 @@
+{
+  "id": "engineering-document-evaluation",
+  "sources": [{"id": "engineering", "path": "sources", "authority": "SourceROI engineering repository"}],
+  "benchmark": "benchmark.jsonl",
+  "model": {"name": "DISABLED", "local_only": true, "base_url": "http://127.0.0.1:1/v1"},
+  "settings": {"max_chunks": 5, "chunk_chars": 1750, "overlap_chars": 150,
+               "chunk_strategy": "sentences", "table_evidence": true}
+}
