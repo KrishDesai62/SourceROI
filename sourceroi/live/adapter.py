@@ -68,7 +68,7 @@ def check_acknowledgment(payload, response):
         raise ValueError('Agent did not acknowledge the exact requested retrieval controls')
 
 
-def callback_for(answer_question):
+def callback_for(answer_question, *, immutable=None):
     """Bridge a trusted application's answer function into release assurance.
 
     The application must return its observed manifest and retrieval trace; the
@@ -81,13 +81,20 @@ def callback_for(answer_question):
     from .data_ci import digest
     from .answer_contract import normalize,check
     def callback(cfg,tasks):
-        docs,chunks=scan_sources(cfg);manifest={d['id']:d['fingerprint'] for d in docs};known={c['id'] for c in chunks};rows=[]
+        if immutable is None:
+            docs,chunks=scan_sources(cfg)
+            manifest={d['id']:d['fingerprint'] for d in docs}
+            known={c['id'] for c in chunks}
+        else:
+            manifest,known=immutable.registry(cfg)
+        version=digest(manifest) if immutable is not None else None
+        rows=[]
         for task in tasks:
             start=time.perf_counter()
             response=answer_question(question=task['question'],task_id=task['id'],snapshot_root=cfg['_root'],
-                knowledge_manifest=deepcopy(manifest),scope=deepcopy(task.get('scope',{})),
+                knowledge_manifest=manifest.copy() if immutable is not None else deepcopy(manifest),scope=deepcopy(task.get('scope',{})),
                 contracts={k:deepcopy(task[k]) for k in ('answer_contract','evidence_contract','calculation_contract','calculation_authorization') if k in task})
-            if not isinstance(response,dict) or response.get('knowledge_manifest')!=manifest or response.get('knowledge_version')!=digest(manifest):
+            if not isinstance(response,dict) or response.get('knowledge_manifest')!=manifest or response.get('knowledge_version')!=(version or digest(manifest)):
                 raise ValueError('Application must report the observed frozen knowledge manifest/version')
             identity=cfg.get('agent',{}).get('execution_identity')
             if identity is not None and response.get('execution_identity')!=identity:raise ValueError('Application execution identity changed')
@@ -105,10 +112,10 @@ def callback_for(answer_question):
             rows.append({'id':task['id'],'answer':value,'actual':value,'raw_answer':raw,'raw_response':response,
                 'answer_contract_valid':valid,'answer_contract_reason':reason,'answer_origin':'external_callback',
                 'retrieved_chunk_ids':retrieved,'citations':citations,'invalid_citations':[c for c in citations if c not in retrieved],
-                'knowledge_manifest':deepcopy(manifest),'knowledge_version':digest(manifest),'execution_identity':response.get('execution_identity'),
+                'knowledge_manifest':manifest.copy() if immutable is not None else deepcopy(manifest),'knowledge_version':version or digest(manifest),'execution_identity':response.get('execution_identity'),
                 'response_complete':True,'json_format_valid':True,'prompt_tokens':usage.get('prompt_tokens'),'completion_tokens':usage.get('completion_tokens'),
                 'end_to_end_latency_ms':round((time.perf_counter()-start)*1000,3),'usage_source':'application_reported' if usage else 'unavailable'})
-        if {d['id']:d['fingerprint'] for d in scan_sources(cfg)[0]}!=manifest:raise ValueError('Application source files changed during execution')
+        if immutable is None and {d['id']:d['fingerprint'] for d in scan_sources(cfg)[0]}!=manifest:raise ValueError('Application source files changed during execution')
         return {'tasks':rows,'metrics':{'total_tokens':sum(r['prompt_tokens']+r['completion_tokens'] for r in rows)
             if all(r['prompt_tokens'] is not None and r['completion_tokens'] is not None for r in rows) else None,
             'total_cost_usd':None},'adapter_identity':'trusted-callback-v1; assertions are not independent source attestation'}
